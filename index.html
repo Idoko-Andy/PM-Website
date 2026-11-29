@@ -1078,7 +1078,11 @@ async function _initInner() {
     // stuck. It only ever closes, and only where the card says the step is done.
     try{ const st=await _spTaskCatchUp({quiet:true});
          if(st) _toast(st+" task"+(st===1?"":"s")+" closed to match a finished sub phase"); }catch(e){}
-    document.getElementById("dash-body").innerHTML = renderGenericHome(user);
+    // Put them back where they were. This used to paint home unconditionally, which is
+    // what threw everybody back to the home screen on a refresh - see _restoreLastView.
+    if(!(typeof _restoreLastView==='function' && _restoreLastView())){
+      document.getElementById("dash-body").innerHTML = renderGenericHome(user);
+    }
     applyPermissionsUI();
     _applyMobileMode();
   } else {
@@ -4723,6 +4727,37 @@ async function _snapshotSpentDaily(){
 (function(){ let _tries=0; const _t=setInterval(async()=>{ _tries++; let done=false; try{ done=await _snapshotSpentDaily(); }catch(e){ done=true; } if(done||_tries>20) clearInterval(_t); }, 3000); })();
 // Stay on the same page across browser refreshes: remember the last view opened and
 // re-open it once the app (and its data) has loaded, instead of dumping back to home.
+//
+// Bruce, 29 Nov: "refreshing the tab is not taking me back to where I was, keeps taking
+// me straight to homepage making me forget where I left off."
+//
+// The remembering worked. The putting-back did not, and the reason is that TWO things
+// were painting the screen and home ran last. init() loads the properties, the tasks,
+// the trackers and then runs five sweeps, and the very last thing it does is write the
+// home screen into dash-body. The restore below was on a timer that started 300ms after
+// load, so on a good day it put the right screen back WHILE init was still working - and
+// then init finished and painted home straight over the top of it.
+//
+// So the restore is a function now, and init calls it instead of painting home. Home is
+// the fallback for somebody with nothing saved, not the finish line for everybody.
+function _restoreLastView(){
+  if(window.__viewRestored) return true;
+  let v=null;
+  try{
+    const raw=sessionStorage.getItem('_lastView');
+    if(!raw) return false;
+    v=JSON.parse(raw);
+  }catch(e){ return false; }
+  if(!v || !v.fn || typeof window[v.fn]!=='function') return false;
+  // A property card cannot be reopened before the cards are in.
+  if(v.fn==='openPropDetail' && !((typeof propCards!=='undefined') && propCards.length)) return false;
+  window.__restoringView=true;          // so re-opening it does not re-save it
+  let ok=false;
+  try{ window[v.fn].apply(null, v.a||[]); ok=true; }catch(e){ ok=false; }
+  window.__restoringView=false;
+  if(ok) window.__viewRestored=true;
+  return ok;
+}
 (function(){
   const NAVS=["openProjectDashboard","openPMDashboard","openPMAssistantDashboard","openDirectorCEODashboard","openAdminDashboard","openVAAdminDashboard","openArchitectDashboard","openPermitDashboard","openTaskDataHousing","openDollarsDayHousing","openSettings","openStartOfProjectDashboard","openEndOfProjectDashboard","openSeniorVADashboard","openTrackers","openPropDetail","openWeeklyMeeting","openDailyReports","openEndOfDayReports"];
   setTimeout(()=>{ // wrap after all functions are defined
@@ -4731,22 +4766,20 @@ async function _snapshotSpentDaily(){
       if(typeof orig!=='function') return;
       window[fn]=function(...a){ try{ if(!window.__restoringView) sessionStorage.setItem('_lastView', JSON.stringify({fn, a})); }catch(e){} return orig.apply(this,a); };
     });
-    // Restore the saved view once data is ready (retry a few times while caches load).
+    // A backstop, for the case where init() has already finished before this wrapper was
+    // installed. It gives up quietly once init has done the restore itself, and it waits
+    // longer than it used to: eight tries was ten seconds, and a cold load of this site on
+    // a slow line takes longer than that, which is the other half of why people landed on
+    // home and stayed there.
     let tries=0;
     const t=setInterval(()=>{
       tries++;
       try{
-        const raw=sessionStorage.getItem('_lastView');
-        if(!raw || tries>8){ clearInterval(t); return; }
-        const v=JSON.parse(raw);
-        if(!v || typeof window[v.fn]!=='function') { clearInterval(t); return; }
+        if(window.__viewRestored || tries>20){ clearInterval(t); return; }
+        if(!sessionStorage.getItem('_lastView')){ clearInterval(t); return; }
         const loggedIn = (typeof currentUser==='function') && !!currentUser();
-        if(!loggedIn) return; // wait for session
-        if(v.fn==='openPropDetail' && !((typeof propCards!=='undefined') && propCards.length)) return; // wait for cards
-        window.__restoringView=true;
-        try{ window[v.fn](...(v.a||[])); }catch(e){}
-        window.__restoringView=false;
-        clearInterval(t);
+        if(!loggedIn) return;                       // wait for the session
+        if(_restoreLastView()) clearInterval(t);
       }catch(e){ clearInterval(t); }
     }, 1200);
   }, 300);
@@ -39513,4 +39546,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-11-29a change-a-house-stage-from-the-monday-meeting -->
+<!-- build: 2026-11-29b a-refresh-puts-you-back-where-you-were -->
