@@ -4759,8 +4759,22 @@ function _restoreLastView(){
   return ok;
 }
 (function(){
-  const NAVS=["openProjectDashboard","openPMDashboard","openPMAssistantDashboard","openDirectorCEODashboard","openAdminDashboard","openVAAdminDashboard","openArchitectDashboard","openPermitDashboard","openTaskDataHousing","openDollarsDayHousing","openSettings","openStartOfProjectDashboard","openEndOfProjectDashboard","openSeniorVADashboard","openTrackers","openPropDetail","openWeeklyMeeting","openDailyReports","openEndOfDayReports"];
+  // Which screens are worth coming back to. Hand-keeping this list is exactly how the
+  // bug got in: THIRTEEN screens people use every day - the realtor dashboard, the
+  // contractor directory, the design dashboard, Automations, the monthly and yearly
+  // reports, Confirmations, the data sections - were never on it. Land on one of those,
+  // refresh, and you were put back on whatever you had been on BEFORE it; or on the home
+  // screen, if that screen was your first stop in this tab. Nothing was wrong with the
+  // putting-back. Nothing had been written down.
+  //
+  // So it is no longer only this list. LIVE_SCREENS is the list of screens that know how
+  // to redraw themselves, it is kept up to date because the 45-second refresh depends on
+  // it, and every screen on it is by definition a screen somebody is sitting on. The two
+  // are merged below, so a screen added there is remembered here without anybody having
+  // to think about it. _propFromSet catches the rest.
+  const NAVS_BASE=["openProjectDashboard","openPMDashboard","openPMAssistantDashboard","openDirectorCEODashboard","openAdminDashboard","openVAAdminDashboard","openArchitectDashboard","openPermitDashboard","openTaskDataHousing","openDollarsDayHousing","openSettings","openStartOfProjectDashboard","openEndOfProjectDashboard","openSeniorVADashboard","openTrackers","openPropDetail","openWeeklyMeeting","openDailyReports","openEndOfDayReports"];
   setTimeout(()=>{ // wrap after all functions are defined
+    const NAVS=Array.from(new Set(NAVS_BASE.concat(typeof LIVE_SCREENS!=='undefined'?LIVE_SCREENS:[])));
     NAVS.forEach(fn=>{
       const orig=window[fn];
       if(typeof orig!=='function') return;
@@ -5087,6 +5101,14 @@ let _propBack = 'trello';
 // they are simply no longer the only thing that can be remembered.
 function _propFromSet(fn, args){
   try{ _propBack={ fn:String(fn), args:Array.prototype.slice.call(args||[]) }; }catch(e){}
+  // Every screen in the site calls this on its way in, with its own name and the
+  // arguments it was opened with. That makes it the one place that cannot fall behind,
+  // so the "put me back where I was after a refresh" record is written here too rather
+  // than relying on a list somebody has to remember to add to.
+  try{
+    if(!window.__restoringView)
+      sessionStorage.setItem('_lastView', JSON.stringify({ fn:String(fn), a:Array.prototype.slice.call(args||[]) }));
+  }catch(e){}
   // ---- the "it took me out of her tab" bug, properly this time ------------------
   // Bruce, 4 Oct: "I was just on her tab and it took me out of her tab." That was fixed
   // by having each tracker screen say how to redraw ITSELF, in window._trkRerender.
@@ -39546,4 +39568,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-11-29b a-refresh-puts-you-back-where-you-were -->
+<!-- build: 2026-11-29c every-screen-remembers-itself-on-a-refresh -->
