@@ -16419,6 +16419,52 @@ function _avNotice(){
     +'<div style="margin-top:8px"><span onclick="window.__avMoved=[];openWeeklyMeeting(\'team\',window.__wmLastWeek||undefined)" style="cursor:pointer;font-size:12px;color:#185FA5;font-weight:600">Got it &rsaquo;</span></div>'
   +'</div>';
 }
+// ---- changing a house's stage from the Monday meeting --------------------------
+// Bruce, 29 Nov: "on the full project team meeting we need to be able to change the main
+// phase a property is in too somewhere at the top please and itll update everywhere else
+// like everything we do."
+//
+// The meeting is where the room finds out a house has moved on, and until now the only
+// way to act on that was to leave the meeting, open the property board, move it there,
+// and come back. So it is a dropdown at the top of each house, right where the stage was
+// already written out.
+//
+// It goes through updatePropertyPhaseInSupabase, the same call the property board uses.
+// That matters: a stage move is not just a word on a card. It stamps the construction
+// start, the permits-cleared date and the build start, opens the First Time Access
+// checklist and puts it on somebody's task list, holds a permitted house at Final
+// Inspections, and writes the close date. Doing the update here by hand would have
+// quietly skipped every one of those.
+function _wmPhaseField(c, ro){
+  const label=_calEsc(_phLabel(c.phase));
+  if(ro) return '<span>'+label+'</span>';
+  const opts=(typeof PROP_PHASES!=='undefined'?PROP_PHASES:[]).map(function(p){
+    return '<option value="'+_calEsc(p.name)+'"'+(p.name===c.phase?' selected':'')+'>'+_calEsc(_phLabel(p.name))+'</option>';
+  }).join('');
+  return '<select title="Move this house to another stage" onchange="_wmSetPhase(\'' + c.id + '\',this.value,this)" '
+    +'style="padding:4px 8px;border:0.5px solid #d8dce6;border-radius:7px;font-size:12px;color:#111;background:#fff;max-width:240px;cursor:pointer">'
+    +opts+'</select>';
+}
+async function _wmSetPhase(pid, val, el){
+  const c=(typeof propCards!=='undefined'?propCards:[]).find(function(x){ return String(x.id)===String(pid); });
+  if(!c || val===c.phase) return;
+  const was=c.phase;
+  // A stage that is not on the Monday walk takes the house off this screen the moment it
+  // moves. Worth asking once, rather than a house vanishing mid-meeting with no reason.
+  if((typeof WM_TEAM_PHASES!=='undefined') && WM_TEAM_PHASES.indexOf(val)<0){
+    if(!confirm('Move "'+(c.addr||'')+'"\n\nfrom:  '+was+'\nto:      '+val+'\n\n'
+      +val+' is not part of the Monday construction walk, so this house comes off this '
+      +'meeting as soon as it moves. It stays on the property board and everywhere else.')){
+      if(el) el.value=was;
+      return;
+    }
+  }
+  if(el) el.disabled=true;
+  const ok=await updatePropertyPhaseInSupabase(pid, val);
+  if(!ok){ if(el){ el.disabled=false; el.value=was; } return; }   // it has already said why
+  if(typeof _toast==='function') _toast((c.addr||'That house')+' moved to '+val+'.');
+  openWeeklyMeeting('team', window.__wmLastWeek||undefined);
+}
 function _wmRerenderIfOpen(){
   try{
     const doc=document.querySelector('[data-wm-doc]');
@@ -17968,7 +18014,7 @@ function openWeeklyMeeting(kind, week){
         </div>`}
         <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;margin-bottom:8px">
           <span onclick="openPropDetail('${c.id}')" style="cursor:pointer;font-size:13px;color:#185FA5">Open the property card &rsaquo;</span>
-          <span style="font-size:12px;color:#666">${_calEsc(_phLabel(c.phase))} &middot; PM: ${_calEsc(c.pm)||'&mdash;'}${perm?' &middot; &#127963; Permitted':''}</span>
+          <span style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;color:#666">${_wmPhaseField(c, roNow)} <span>&middot; PM: ${_calEsc(c.pm)||'&mdash;'}${perm?' &middot; &#127963; Permitted':''}</span></span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:6px">
           ${cell('Budgeted'+(_budLocked(c)?' \u{1F512}':''),fmt(b),_budLocked(c)?'#0F7B54':null,_wmBudNote(c),'wm-bud-'+c.id)}
@@ -39467,4 +39513,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-11-24a handled-side-tasks-fold-away -->
+<!-- build: 2026-11-29a change-a-house-stage-from-the-monday-meeting -->
