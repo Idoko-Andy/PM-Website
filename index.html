@@ -11185,6 +11185,31 @@ async function _miSave(){
 function _miAll(kind){ const d=(window._miData||{})[kind]||{}; return Object.keys(d).map(k=>Object.assign({id:k},d[k])); }
 function _miOpen(kind){ return _miAll(kind).filter(x=>!(kind==='lag'?x.closed:x.answered)); }
 function _miFor(kind,pid){ return _miOpen(kind).filter(x=>x.pid===pid); }
+// The ones already dealt with on this house. Two reasons they are needed.
+//
+// Bruce, 30 Nov: "why are all the old lag time items already marked completed in previous
+// meetings populating back up?" The closing works - it writes to the record, it survives a
+// reload, and somebody else's tick cannot be undone by a stale copy; I tested all three.
+// But a closed item simply VANISHED, so there was no way to tell a tick that had saved
+// from a tick that had not, or from somebody retyping the same line as a brand new item.
+// Now they fold away instead of disappearing, with the date they were closed, so the
+// answer is on the screen instead of being a question.
+//
+// And the plain bug next door: ticking "Figured out?" is a TOGGLE, and its own tooltip
+// says "Put it back on the list" - but a closed item was never drawn again, so there was
+// no way to reach that toggle. Ticking one by mistake was permanent. It is reachable now.
+function _miDoneFor(kind,pid){
+  return _miAll(kind).filter(function(x){
+    return x.pid===pid && (kind==='lag' ? !!x.closed : !!x.answered);
+  }).sort(function(a,b){
+    return String((kind==='lag'?b.closed:b.answered)||'').localeCompare(String((kind==='lag'?a.closed:a.answered)||''));
+  });
+}
+function _miFoldOpen(kind,pid){ return !!((window.__miFold||{})[kind+'::'+pid]); }
+function _miFoldSet(kind,pid,on){
+  window.__miFold=window.__miFold||{};
+  if(on) window.__miFold[kind+'::'+pid]=true; else delete window.__miFold[kind+'::'+pid];
+}
 function _miWho(){ const u=(typeof currentUser==='function')?currentUser():null; return u?((u.firstName||'')+' '+(u.lastName||'')).trim()||u.email||'someone':'someone'; }
 function _miNewId(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 // Weeks open, counted in whole weeks since the item was raised. Bruce reads
@@ -16619,11 +16644,36 @@ function _wmTakedownBody(wk, notes, prevNotes, roNow, ta2){
 // Lag-time items and questions, drawn once and used by both the construction houses
 // and the takedowns - Bruce asked for the takedown properties to work "the same way",
 // and the surest way to keep them the same is for there to be one copy of them.
+function _miDoneFold(kind, c, roNow){
+  const done=_miDoneFor(kind, c.id);
+  if(!done.length) return '';
+  const word = kind==='lag' ? 'figured out' : 'answered';
+  const rows=done.map(function(x){
+    const when = kind==='lag' ? x.closed : x.answered;
+    return '<div style="display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:0.5px solid #f4f5f7">'
+      +'<span style="color:#16794C;font-weight:700;font-size:13px;flex-shrink:0">✓</span>'
+      +'<div style="flex:1;min-width:0">'
+        +'<div style="font-size:12.5px;color:#566070">'+_calEsc(x.text||'')+'</div>'
+        +'<div style="font-size:11px;color:#8A94A6;margin-top:1px">'
+          +(x.raised?('raised '+_calEsc(x.raised)):'raised')
+          +(x.by?(' by '+_calEsc(x.by)):'')
+          +(when?(' · '+word+' '+_calEsc(when)):'')+'</div>'
+        +(x.note?('<div style="font-size:11.5px;color:#566070;margin-top:2px">'+_calEsc(x.note)+'</div>'):'')
+        +(x.answer?('<div style="font-size:11.5px;color:#14532d;margin-top:2px">'+_calEsc(x.answer)+'</div>'):'')
+        +(roNow?'':('<div style="margin-top:4px"><span onclick="_miClose(\''+kind+'\',\''+x.id+'\')" '
+            +'title="It is not finished after all" style="cursor:pointer;font-size:11px;color:#185FA5;font-weight:600">Put it back on the list</span></div>'))
+      +'</div></div>';
+  }).join('');
+  return '<details '+(_miFoldOpen(kind,c.id)?'open':'')+' ontoggle="_miFoldSet(\''+kind+'\',\''+c.id+'\',this.open)" style="margin-top:4px">'
+    +'<summary style="cursor:pointer;font-size:11.5px;color:#9aa3b2;padding:5px 0">✓ '+done.length+' '+word+'</summary>'
+    +'<div style="opacity:0.85">'+rows+'</div></details>';
+}
 function _miBlockRows(kind, c, roNow){
   const list=_miFor(kind, c.id);
-  if(!list.length) return kind==='lag'
+  const fold=_miDoneFold(kind, c, roNow);
+  if(!list.length) return (kind==='lag'
     ? '<div style="font-size:12.5px;color:#636b7a;padding:8px 0">Nothing on a long lead right now.</div>'
-    : '<div style="font-size:12.5px;color:#636b7a;padding:8px 0">Nothing waiting on Bruce or Tommy for this one.</div>';
+    : '<div style="font-size:12.5px;color:#636b7a;padding:8px 0">Nothing waiting on Bruce or Tommy for this one.</div>')+fold;
   return list.map(function(x){
     const head=`<div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;font-weight:600;color:${_miAgeColor(x.raised)};width:52px;flex-shrink:0;padding-top:2px">${_miAgeLabel(x.raised)}</div>`;
     const meta = kind==='lag'
@@ -16643,7 +16693,7 @@ function _miBlockRows(kind, c, roNow){
         <div style="font-size:11.5px;color:#566070;margin-top:1px">${meta}</div>
         ${tail}
       </div></div>`;
-  }).join('');
+  }).join('')+fold;
 }
 function _miBlockAdd(kind, c, roNow){
   if(roNow) return '';
@@ -39568,4 +39618,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-11-29c every-screen-remembers-itself-on-a-refresh -->
+<!-- build: 2026-11-30a see-what-was-figured-out-and-put-one-back -->
