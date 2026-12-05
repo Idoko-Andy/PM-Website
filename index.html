@@ -32185,15 +32185,38 @@ function _fsList(){
     .sort(function(a,b){ return String(a.name||'').localeCompare(String(b.name||'')); });
 }
 let _fsLoadedAt=0;
+// Reading this list takes a round trip, and teamMembers() is called the instant anything
+// draws - so on the first paint after a reload there was a moment where __fsData was still
+// empty and somebody who had left flashed back into the dropdowns. Nobody would assign work
+// in that half second, but a name appearing and then vanishing is exactly the kind of thing
+// that makes people stop trusting a screen. So the last known list is kept in the tab and
+// read back synchronously before the first draw, then the real read corrects it.
+function _fsWarm(){
+  try{
+    const raw=sessionStorage.getItem('_fsData');
+    if(raw && !window.__fsData){ const d=JSON.parse(raw); if(d && typeof d==='object') window.__fsData=d; }
+  }catch(e){}
+}
+function _fsStash(){
+  try{ sessionStorage.setItem('_fsData', JSON.stringify(window.__fsData||{})); }catch(e){}
+}
 async function _fsLoad(force){
+  _fsWarm();
   if(!force && window.__fsData && (Date.now()-_fsLoadedAt)<60000) return;
   const d=await _pmSettingsRead(FORMER_KEY);
   // A read that FAILED comes back null. Treating that as "nobody has left" would put
   // every leaver back into every dropdown without a word, so a failed read keeps
   // whatever we already had and simply tries again next time.
   if(d===null) return;
-  window.__fsData=d; _fsLoadedAt=Date.now();
+  const changed = JSON.stringify(d)!==JSON.stringify(window.__fsData||null);
+  window.__fsData=d; _fsLoadedAt=Date.now(); _fsStash();
+  // If the warm copy was out of date, whatever is on screen was drawn from the wrong
+  // list. Redraw it rather than leaving a stale dropdown sitting there.
+  if(changed && typeof _restoreLastView==='function' && window.__viewRestored){
+    try{ window.__viewRestored=false; _restoreLastView(); }catch(e){}
+  }
 }
+_fsWarm();
 // What this person is still holding. Nothing is moved - it is shown so it can be handed
 // over on purpose, because a house whose PM has left is not a tidy-up, it is a decision.
 function _fsHolding(name){
@@ -32231,7 +32254,7 @@ async function _fsSet(name, gone, note){
     return false;
   }
   if(!r.nothing) window.__fsData=r.base;
-  _fsLoadedAt=Date.now();
+  _fsLoadedAt=Date.now(); _fsStash();
   if(typeof _logAudit==='function')
     _logAudit(gone?'updated':'created','manager', nm,
       gone ? ('Marked as no longer with the company — taken out of every assignment list. Nothing they did was changed.'+(note?(' Note: '+note):''))
@@ -40010,4 +40033,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-12-05e closing-out-somebody-who-has-left -->
+<!-- build: 2026-12-05f closing-out-somebody-who-has-left -->
