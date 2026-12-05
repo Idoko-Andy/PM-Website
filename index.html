@@ -39348,24 +39348,35 @@ function _prioPreview(person, wk){
     @page{size:A4 portrait;margin:14mm 12mm}
     *{box-sizing:border-box}
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-         color:#14171C;background:#fff;margin:0;padding:22px 20px 40px;
+         color:#14171C;background:#F2F4F7;margin:0;padding:22px 16px 40px;
          -webkit-font-smoothing:antialiased}
-    /* Bruce, 23 Sept: "widen that up a bit, to where it fits like a piece of paper
-       width. Right now it's like what you would see on the mobile version." A letter
-       page inside its margins is about 6.5in of text; at 96dpi that is ~816px of
-       column including the padding, which is what this is. It still collapses to a
-       single readable column on a phone - nobody has to scroll sideways to read it. */
-    .sheet{max-width:816px;margin:0 auto}
-    @media(max-width:860px){ body{padding:16px 14px 32px} }
+    /* Bruce, 7 Nov: the job role PDF should look like the full Monday meeting PDF.
+       It carried the same section and house blocks but none of the document around
+       them, so beside the Monday summary it read like a draft of the same thing.
+       It now uses the shell the Monday summary and the marketing sheet use - paper
+       on a grey desk, navy masthead - so the three read as one set.
 
-    header{border-bottom:2.5px solid #14171C;padding-bottom:11px;margin-bottom:6px}
-    h1{font-size:27px;line-height:1.1;margin:0;letter-spacing:-.4px}
-    .role{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.06em;
-          text-transform:uppercase;color:#185FA5;background:#EAF2FB;
-          padding:3px 9px;border-radius:99px;margin-top:7px}
-    .when{font-size:13px;color:#5B6472;margin-top:7px}
-    .tally{font-size:13px;color:#14171C;font-weight:600;margin-top:2px}
-    .tally .lt{color:#B42318}
+       Bruce, 23 Sept: "widen that up a bit, to where it fits like a piece of paper
+       width. Right now it's like what you would see on the mobile version." The sheet
+       is 900px with 26px of its own padding, the same as the Monday summary, which
+       leaves the text column the width of a letter page inside its margins. It still
+       collapses to one readable column on a phone - nobody scrolls sideways to read it. */
+    .sheet{max-width:900px;margin:0 auto;background:#fff;border-radius:3px;
+           box-shadow:0 1px 2px rgba(20,24,35,.10),0 8px 26px rgba(20,24,35,.13);overflow:hidden}
+    .pad{padding:20px 26px 26px}
+    @media(max-width:860px){ body{padding:16px 10px 32px} .pad{padding:16px 15px 20px} }
+
+    .mast{background:#122A4A;color:#fff;padding:16px 26px;display:flex;
+          justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+    .mast .co{font-size:10px;text-transform:uppercase;letter-spacing:.16em;opacity:.72;margin-bottom:3px}
+    .mast h1{margin:0;font-size:24px;font-weight:600;letter-spacing:-.3px;line-height:1.15}
+    .mast .r{font-size:11.5px;text-align:right;opacity:.88;line-height:1.7;
+             font-family:ui-monospace,Menlo,monospace}
+    .role{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;
+          text-transform:uppercase;color:#CFE0F2;border:1px solid rgba(255,255,255,.28);
+          padding:2px 9px;border-radius:99px;margin-top:6px}
+    .tally{font-weight:700}
+    .tally .lt{color:#FFB4AC}
 
     .warn{font-size:12px;color:#633806;background:#FFF7E0;border:1px solid #EAD9A8;
           border-radius:8px;padding:8px 11px;margin:12px 0 0}
@@ -39484,7 +39495,16 @@ function _prioPreview(person, wk){
     .noprint button{font:inherit;font-size:13px;font-weight:600;color:#fff;background:#14171C;
                     border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
     @media print{
-      .noprint{display:none!important} body{padding:0}
+      .noprint{display:none!important} body{padding:0;background:#fff}
+      /* On paper the card and its grey desk are just ink nobody asked for. The
+         masthead stays - it is what names the sheet when it is passed around. */
+      .sheet{box-shadow:none;border-radius:0;max-width:none}
+      .pad{padding:0}
+      .mast{padding:12px 0 10px;background:#fff;color:#14171C;border-bottom:2.5px solid #122A4A}
+      .mast .co{opacity:1;color:#5B6472}
+      .mast .r{opacity:1;color:#5B6472}
+      .role{color:#185FA5;border-color:#C9DDF2}
+      .tally .lt{color:#B42318}
       .house{box-shadow:none}
       .job{box-shadow:none}
       .job.late{box-shadow:none;border-left:3px solid #B42318}
@@ -39493,12 +39513,16 @@ function _prioPreview(person, wk){
       .job.done{background:#fff}
     }
   </style></head><body><div class="sheet">
-  <header>
-    <h1>${esc(first)}&rsquo;s week</h1>
-    ${pack.role?`<div><span class="role">${esc(pack.role)}</span></div>`:''}
-    <div class="when">${esc(span)} &middot; from Monday&rsquo;s project team meeting &middot; this week only</div>
-    <div class="tally">${nJobs} job${nJobs===1?'':'s'}${nLate?` &middot; <span class="lt">${nLate} late</span>`:''}</div>
-  </header>
+  <div class="mast">
+    <div>
+      <div class="co">Legacy Ohio Homes &middot; Job Role</div>
+      <h1>${esc(first)}&rsquo;s week</h1>
+      ${pack.role?`<div><span class="role">${esc(pack.role)}</span></div>`:''}
+    </div>
+    <div class="r">${esc(span)}<br>From Monday&rsquo;s project team meeting &middot; this week only<br>
+      <span class="tally">${nJobs} job${nJobs===1?'':'s'}${nLate?` &middot; <span class="lt">${nLate} late</span>`:''}</span></div>
+  </div>
+  <div class="pad">
   ${pack.notes.length?`<div class="warn">${pack.notes.map(esc).join('<br/>')}</div>`:''}
   ${secsHtml}${clearedHtml}
   ${notes?`<h2 class="sec">Also said in the meeting</h2>${notes}`:''}
@@ -39506,6 +39530,7 @@ function _prioPreview(person, wk){
   <div class="foot">Legacy Homes &middot; week of ${esc(R.from)}</div>
   <div class="noprint" style="text-align:center;margin-top:18px">
     <button onclick="window.print()">Save as PDF</button>
+  </div>
   </div>
   </div></body></html>`;
   const w=window.open('','_blank');
@@ -39716,4 +39741,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-12-05b handled-steps-fold-away-on-the-property-card -->
+<!-- build: 2026-12-05c job-role-pdfs-match-the-monday-summary -->
