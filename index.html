@@ -1966,6 +1966,11 @@ function renderAdminUsers() {
       <div id="role-mgr-list"></div>
     </div>
     <div style="margin-top:22px;padding-top:16px;border-top:1px solid #2a2a2a">
+      <div style="font-size:14px;color:#fff;font-weight:500;margin-bottom:8px">When somebody leaves</div>
+      <div style="font-size:12px;color:#666;margin-bottom:10px;line-height:1.6">Marking somebody as having left takes them out of <b style="color:#8da4c8">every</b> list you can assign work from &mdash; the assignee box, the PM picker, the seats, the job role PDFs. It changes <b style="color:#8da4c8">nothing</b> they already did: the houses they ran still say so, the tasks they ticked off still have their name on them, and the meeting notes are untouched. One click puts them back.</div>
+      <div id="fs-out" style="font-size:12px;line-height:1.6"></div>
+    </div>
+    <div style="margin-top:22px;padding-top:16px;border-top:1px solid #2a2a2a">
       <div style="font-size:14px;color:#fff;font-weight:500;margin-bottom:8px">One person, one spelling</div>
       <div style="font-size:12px;color:#666;margin-bottom:10px;line-height:1.6">The screens already read <b style="color:#566070">Tom</b> and <b style="color:#566070">Tommy</b> as the same person, so nothing looks wrong. But the records underneath still hold both, and anything reading the database straight &mdash; a Slack automation, an export &mdash; still sees two people. This rewrites them to one spelling. It shows you every change before it makes any.</div>
       <button id="name-fix-btn" class="action-btn approve-btn" onclick="_nameFixRun()">Check and fix spellings</button>
@@ -1982,8 +1987,91 @@ function renderAdminUsers() {
       <div id="dh-out" style="font-size:12px;line-height:1.6"></div>
     </div>`;
   renderRoleManager();
+  try{ _fsRender(); }catch(e){}
   try{ _hkRender(); }catch(e){}
   try{ _dhRender(); }catch(e){}
+}
+// ---- When somebody leaves -------------------------------------------------------
+// The list of people you can still assign work to, each with a way to close them out,
+// and underneath, everybody already closed out with a way to bring them back.
+function _fsEsc(s){ return (typeof _calEsc==='function')?_calEsc(s):String(s==null?'':s); }
+function _fsHoldingLine(h){
+  const bits=[];
+  if(h.cards.length) bits.push(h.cards.length+' live house'+(h.cards.length===1?'':'s')+' with them as PM');
+  if(h.tasks.length) bits.push(h.tasks.length+' open task'+(h.tasks.length===1?'':'s'));
+  if(h.seats.length) bits.push(h.seats.length+' seat'+(h.seats.length===1?'':'s')+' they are covering');
+  return bits.join(' · ');
+}
+async function _fsRender(){
+  const el=document.getElementById('fs-out'); if(!el) return;
+  try{ await _fsLoad(); }catch(e){}
+  if(!document.getElementById('fs-out')) return;     // panel closed while we were reading
+  const here=(typeof teamMembers==='function'?teamMembers():[]);
+  const roster=_canonUnique(here.concat((typeof PM_MANAGERS!=='undefined'?PM_MANAGERS:[])));
+  const gone=_fsList();
+  const row=(n)=>{
+    const h=_fsHolding(n);
+    const holding=_fsHoldingLine(h);
+    return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #222">
+      <div style="flex:1;min-width:0">
+        <div style="color:#ddd;font-size:13px">${_fsEsc(n)}</div>
+        ${holding?`<div style="color:#8A6206;font-size:11px;margin-top:1px">${_fsEsc(holding)}</div>`
+                 :`<div style="color:#555;font-size:11px;margin-top:1px">nothing open on them</div>`}
+      </div>
+      <button class="action-btn" style="background:#2a1414;color:#e08b84;border:1px solid #5a2a28"
+              onclick="_fsLeave('${_argEsc(n)}')">Mark as left</button>
+    </div>`;
+  };
+  const goneRow=(g)=>{
+    const h=_fsHolding(g.name||g.key);
+    const holding=_fsHoldingLine(h);
+    return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #222">
+      <div style="flex:1;min-width:0">
+        <div style="color:#8a8a8a;font-size:13px">${_fsEsc(g.name||g.key)}</div>
+        <div style="color:#555;font-size:11px;margin-top:1px">Left ${_fsEsc(g.at||'')}${g.by?(' · marked by '+_fsEsc(g.by)):''}${g.note?(' · '+_fsEsc(g.note)):''}</div>
+        ${holding?`<div style="color:#B42318;font-size:11px;margin-top:2px">Still on the board: ${_fsEsc(holding)} &mdash; hand this over.</div>`:''}
+      </div>
+      <button class="action-btn approve-btn" onclick="_fsReturn('${_argEsc(g.name||g.key)}')">Bring back</button>
+    </div>`;
+  };
+  el.innerHTML =
+    (roster.length?`<div style="margin-bottom:4px;color:#777;font-size:11px;text-transform:uppercase;letter-spacing:.06em">On the team</div>`
+       +roster.map(row).join(''):`<div style="color:#555">Nobody on the team list yet.</div>`)
+    + (gone.length?`<div style="margin-top:16px;margin-bottom:4px;color:#777;font-size:11px;text-transform:uppercase;letter-spacing:.06em">No longer with us</div>`
+       +gone.map(goneRow).join(''):'');
+}
+async function _fsLeave(name){
+  if(_blockIfReadOnly()) return;
+  const h=_fsHolding(name);
+  const holding=_fsHoldingLine(h);
+  // The point of this box is the second half: it is not a warning that something will
+  // break, it is a list of work that now belongs to nobody. Saying it out loud here is
+  // the difference between handing it over and finding it in three weeks.
+  let msg='Mark '+name+' as no longer with the company?\n\n'
+    +'They come out of every list you can assign work from. Everything they have already '
+    +'done stays exactly as it is — the houses they ran, the tasks they ticked off, the '
+    +'meeting notes. You can put them back any time.';
+  if(holding){
+    msg+='\n\nRIGHT NOW THEY STILL HOLD:\n  • '+holding.split(' · ').join('\n  • ')
+       +'\n\nNone of that moves on its own. It stays on their name until somebody takes it over, '
+       +'and the admin panel will keep reminding you until it is handed on.';
+  }
+  if(!confirm(msg)) return;
+  const note=prompt('Anything worth recording? (optional — e.g. last day, who is covering)','')||'';
+  if(await _fsSet(name, true, note.trim())){
+    if(typeof _toast==='function') _toast(name+' is out of every assignment list. Nothing they did was changed.');
+    try{ await loadPMManagers(); }catch(e){}
+    _fsRender();
+  }
+}
+async function _fsReturn(name){
+  if(_blockIfReadOnly()) return;
+  if(!confirm('Put '+name+' back on the team?\n\nThey can be assigned work again straight away.')) return;
+  if(await _fsSet(name, false)){
+    if(typeof _toast==='function') _toast(name+' is back on the team.');
+    try{ await loadPMManagers(); }catch(e){}
+    _fsRender();
+  }
 }
 
 // ---- Housekeeping: work still open on houses that are finished -----------------
@@ -2963,8 +3051,11 @@ async function loadPMManagers(){
   const { data: mgr, error } = await supabase.from("pm_managers").select("name").order("sort",{ascending:true});
   if(!error) manual = (mgr||[]).map(r=>r.name).filter(Boolean);
   // Two spellings of one person must not become two managers.
-  const merged = _canonUnique(manual.concat(roleNames));
-  PM_MANAGERS = merged.length ? merged : ["Andrew","Isaiah"];
+  // The list of people who have left has to be in hand before this is filtered, or a
+  // leaver is back in the manager strip until something else happens to load it.
+  try{ await _fsLoad(); }catch(e){}
+  const merged = _fsDrop(_canonUnique(manual.concat(roleNames)));
+  PM_MANAGERS = merged.length ? merged : _fsDrop(["Andrew","Isaiah"]);
 }
 async function addPMManager(){
   if(_blockIfReadOnly()) return;
@@ -32041,6 +32132,112 @@ function _customCalTypes(){
 }
 // Names of everyone on the team who can own a task: every approved user whose
 // job role is not "Other". Used for the task assignee filter + dropdowns.
+// ============ PEOPLE WHO HAVE LEFT ==========================================
+// Bruce, 5 Dec 2026: "when we remove an employee, it closes them out as an option to be
+// assigned tasks or properties or be assigned anything, but we still save the data of
+// who ran the project and the tasks they completed."
+//
+// Those two halves pull in opposite directions, and getting the line right is the whole
+// job. A name on this site is doing one of two things:
+//
+//   PICKING someone     - the assignee dropdown, the PM picker, who holds a seat, who
+//                         gets a job role PDF. A person who has left must not be here.
+//   RECORDING someone   - the PM on a house they ran, their name on a task they ticked
+//                         off, an audit row, last Monday's meeting notes, the per-manager
+//                         performance figures. That is history and it is never touched.
+//
+// So nothing is deleted and nothing is rewritten. One list says who has left, and the
+// four places that BUILD a list of people to pick from read it. Everywhere a name is a
+// record of something that happened, it stays exactly as it was - which is why 82 N
+// Belmar still says who ran it, and the tasks somebody closed still have their name on.
+//
+// It is held by NAME, not by account, because half the people who get assigned things
+// have no login at all - Andrew and Isaiah are project managers who live in pm_managers,
+// not in profiles. An account-only flag would have missed them completely.
+//
+// Reversible in one click: people come back, and somebody will tick the wrong row.
+const FORMER_KEY='former_staff';
+function _fsAll(){ const d=window.__fsData; return (d&&typeof d==='object')?d:{}; }
+function _fsKey(n){ return (typeof _canonName==='function'?_canonName(n):String(n||'')).trim().toLowerCase(); }
+// Matching is canonical, so marking "Tommy" also covers "Tom" - the same rule the rest
+// of the site already uses to decide whether two spellings are one person.
+function _fsIsFormer(name){
+  const k=_fsKey(name); if(!k) return false;
+  const all=_fsAll();
+  if(all[k]) return true;
+  // Somebody may have been filed under one spelling and picked under another.
+  return Object.keys(all).some(function(x){
+    try{ return _canonSame(x, name); }catch(e){ return false; }
+  });
+}
+function _fsDrop(list){
+  return (list||[]).filter(function(n){ return !_fsIsFormer(n); });
+}
+function _fsRec(name){
+  const k=_fsKey(name); const all=_fsAll();
+  if(all[k]) return all[k];
+  const hit=Object.keys(all).find(function(x){ try{ return _canonSame(x,name); }catch(e){ return false; } });
+  return hit?all[hit]:null;
+}
+function _fsList(){
+  const all=_fsAll();
+  return Object.keys(all).map(function(k){ return Object.assign({key:k}, all[k]); })
+    .sort(function(a,b){ return String(a.name||'').localeCompare(String(b.name||'')); });
+}
+let _fsLoadedAt=0;
+async function _fsLoad(force){
+  if(!force && window.__fsData && (Date.now()-_fsLoadedAt)<60000) return;
+  const d=await _pmSettingsRead(FORMER_KEY);
+  // A read that FAILED comes back null. Treating that as "nobody has left" would put
+  // every leaver back into every dropdown without a word, so a failed read keeps
+  // whatever we already had and simply tries again next time.
+  if(d===null) return;
+  window.__fsData=d; _fsLoadedAt=Date.now();
+}
+// What this person is still holding. Nothing is moved - it is shown so it can be handed
+// over on purpose, because a house whose PM has left is not a tidy-up, it is a decision.
+function _fsHolding(name){
+  const cards=((typeof propCards!=='undefined')?propCards:[])
+    .filter(function(c){ return c && !c.archived && c.pm && _sameAssignee(c.pm, name); });
+  const tasks=((typeof _tasksCache!=='undefined')?_tasksCache:[])
+    .filter(function(t){ return t && t.status!=='done'
+      && (typeof taskAssignees==='function'?taskAssignees(t):[]).some(function(a){ return _sameAssignee(a,name); }); });
+  const seats=[];
+  try{
+    const rh=(typeof _roleHolderOverrides!=='undefined'&&_roleHolderOverrides)?_roleHolderOverrides:{};
+    Object.keys(rh).forEach(function(k){
+      if((rh[k]||[]).some(function(x){ return _sameAssignee(x,name); })) seats.push(k);
+    });
+  }catch(e){}
+  return { cards:cards, tasks:tasks, seats:seats };
+}
+async function _fsSet(name, gone, note){
+  if(typeof _blockIfReadOnly==='function' && _blockIfReadOnly()) return false;
+  const nm=String(name||'').trim(); if(!nm) return false;
+  await _fsLoad(true);
+  const mine=JSON.parse(JSON.stringify(_fsAll()));
+  const k=_fsKey(nm);
+  if(gone){
+    mine[k]={ name:(typeof _canonName==='function'?_canonName(nm):nm), by:(typeof _miWho==='function'?_miWho():''),
+              at:new Date().toISOString().slice(0,10), note:String(note||'') };
+  } else {
+    delete mine[k];
+    // Clear any other spelling of the same person too, or they come back half-gone.
+    Object.keys(mine).forEach(function(x){ try{ if(_canonSame(x,nm)) delete mine[x]; }catch(e){} });
+  }
+  const r=await _pmMergeWrite(FORMER_KEY, mine, [[k]]);
+  if(r.err){
+    if(typeof _toast==='function') _toast('That was not saved — '+r.err,'bad'); else alert('That was not saved — '+r.err);
+    return false;
+  }
+  if(!r.nothing) window.__fsData=r.base;
+  _fsLoadedAt=Date.now();
+  if(typeof _logAudit==='function')
+    _logAudit(gone?'updated':'created','manager', nm,
+      gone ? ('Marked as no longer with the company — taken out of every assignment list. Nothing they did was changed.'+(note?(' Note: '+note):''))
+           : 'Put back on the team — they can be assigned work again.');
+  return true;
+}
 function teamMembers(){
   const base = getUsers()
     .filter(u => u.status==="approved" && (u.role||"").trim().toLowerCase()!=="other")
@@ -32057,7 +32254,10 @@ function teamMembers(){
   // Only real, approved accounts with an actual (non-"Other") job role appear —
   // no hardcoded seeds, so nobody shows up twice or without a real login. Variant
   // spellings of one person collapse to one entry.
-  return _canonUnique(base).sort((a,b)=>a.localeCompare(b));
+  // Anybody marked as having left drops out here, which is what empties them out of
+  // every assignee box, every PM picker and every seat list in one go - they all read
+  // this function. Their name stays on everything they already did.
+  return _fsDrop(_canonUnique(base)).sort((a,b)=>a.localeCompare(b));
 }
 // Distinct task categories/headers in use (e.g. "Build Scope of Work"), plus a
 // couple of sensible seeds so the list is never empty on a fresh install.
@@ -38603,7 +38803,9 @@ function _prioDefaultPeople(){
       push(((u.firstName||'')+' '+(u.lastName||'')).trim()||u.email);
     });
   PRIO_DEFAULT_ALSO.forEach(push);
-  return out.length ? out : PRIO_DEFAULT_ALSO.slice();
+  // Somebody who has left does not get a week's work printed for them.
+  const live=_fsDrop(out);
+  return live.length ? live : _fsDrop(PRIO_DEFAULT_ALSO.slice());
 }
 // Kept for anything still naming it, but the roster is what decides now.
 const PRIO_DEFAULT = PRIO_DEFAULT_ALSO;
@@ -39788,6 +39990,10 @@ init();
 // Load the job-role list (falls back to BASE_ROLES if pm_roles isn't created yet)
 // and fill the sign-up role dropdown.
 loadRolesFromSupabase().then(renderRoleSelects).catch(renderRoleSelects);
+// Who has left. This has to be in hand before any list of people is drawn, or somebody
+// who is gone flashes up in the dropdowns until something else happens to load it.
+// loadPMManagers waits for it itself; this is what gets it for everybody else.
+_fsLoad();
 // Load the managed project-manager list (drives the dashboard PM tabs + property PM dropdown).
 loadPMManagers();
 // Load the PM-assistant list (drives the PM Assistant Dashboard person tabs).
@@ -39804,4 +40010,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-12-05d a-save-that-only-half-landed-says-so -->
+<!-- build: 2026-12-05e closing-out-somebody-who-has-left -->
