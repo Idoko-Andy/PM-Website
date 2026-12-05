@@ -3797,8 +3797,15 @@ async function saveSubPhaseSchedule(id){
         taskId=ins.data.id;
       }
     } else if(taskId){
-      await supabase.from("pm_tasks").delete().eq("id",taskId);
-      taskId=null;
+      // Dates cleared, so the job on the calendar goes with them. If the delete does not
+      // land and we forget the id anyway, that task sits on somebody's calendar forever
+      // with nothing left pointing at it - unreachable from the step that made it.
+      const _dr=await supabase.from("pm_tasks").delete().eq("id",taskId).select("id");
+      if(_dr && _dr.error){
+        _mirrorWarn('The dates on '+name,'taking its job off the task calendar',_dr);
+      } else {
+        taskId=null;
+      }
     }
     const rec={name}; if(start) rec.start=start; if(due) rec.due=due; if(taskId) rec.taskId=taskId;
     // Preserve completion/approval state when re-saving dates.
@@ -4081,7 +4088,13 @@ async function _syncSubphaseTasks(propId){
     }
   }
   if(changed){
-    await supabase.from("pm_properties").update({ sub_phases:subs }).eq("id",propId);
+    // This write is what remembers WHICH task belongs to which step. Lose it and the
+    // tasks that were just created are orphaned, and the next sweep makes a second copy
+    // of every one of them - the same job twice on somebody's calendar, from a failure
+    // nobody saw. So it is checked, and it says so when it does not land.
+    const _r=await supabase.from("pm_properties").update({ sub_phases:subs }).eq("id",propId).select("id");
+    if(typeof _mirrorWarn==='function')
+      _mirrorWarn('The scheduled steps','the property card (so they may be scheduled twice)',_r);
     await loadPropertiesFromSupabase();
     await loadTasks();
   }
@@ -5337,9 +5350,10 @@ async function _sqSetWho(pid, id, val){
   if(!ok) return;
   if(item && item.tid){
     try{
-      await supabase.from("pm_tasks").update({ assignee: who||null, assignees: who?[who]:[] }).eq("id", item.tid);
+      const _r=await supabase.from("pm_tasks").update({ assignee: who||null, assignees: who?[who]:[] }).eq("id", item.tid).select("id");
+      _mirrorWarn('The side task','the copy of it on the task calendar',_r);
       if(typeof loadTasks==='function'){ try{ await loadTasks(); }catch(e){} }
-    }catch(e){}
+    }catch(e){ _mirrorWarn('The side task','the copy of it on the task calendar',null,e); }
   }
   _logAudit('updated','property',(c&&c.addr)||'', 'Side task now for '+(who||'nobody in particular'));
   _sqRerender(pid);
@@ -5711,9 +5725,12 @@ async function _scNewFor(pid){
   if(r.error){ alert("That scope was NOT created - "+(r.error.message||'')); return; }
   // start it with the headings the house actually has, so nobody faces a blank page
   const starter=['Exterior \u2014 General','Exterior Paint','Front Exterior','Rear Exterior','Interior \u2014 General'];
-  await supabase.from('pm_scope_lines').insert(starter.map(function(t,i){
+  const _hr=await supabase.from('pm_scope_lines').insert(starter.map(function(t,i){
     return { scope_id:r.data.id, kind:'section', title:t, display_order:(i+1)*100 };
-  }));
+  })).select('id');
+  // The scope itself was created, so do not stop - just do not pretend the headings
+  // are there. A blank scope is confusing; a blank scope you were told about is not.
+  _mirrorWarn('The scope','its starting headings',_hr);
   _logAudit('created','scope', c.addr, 'New scope of work started');
   await _scLoad();
   _scOpen(r.data.id);
@@ -5929,8 +5946,11 @@ async function _scDel(lineId, what){
   const r=await supabase.from('pm_scope_lines').delete().eq('id', lineId).select('id');
   if(r.error){ alert("That was NOT deleted - "+(r.error.message||'')); return; }
   if(orphans.length){
-    await supabase.from('pm_scope_lines').update({price_mode:'own', inc_ref:null})
-      .in('id', orphans.map(function(o){ return o.id; }));
+    // These lines were priced "included with" the one just deleted. If this does not
+    // land they point at a line that is gone, and they price as nothing at all.
+    const _or=await supabase.from('pm_scope_lines').update({price_mode:'own', inc_ref:null})
+      .in('id', orphans.map(function(o){ return o.id; })).select('id');
+    _mirrorWarn('That line','the '+orphans.length+' line'+(orphans.length===1?'':'s')+' priced with it (they still point at a line that is gone)',_or);
   }
   await _scLoad(); _scRerender();
 }
@@ -27253,10 +27273,12 @@ async function _trkWinDate(id,field,val){
   if(!val) return;
   try{
     const ex=(typeof _calEventsCache!=='undefined'?_calEventsCache:[]).find(e=>e.property_id===id && (e.title||'')===title);
-    if(ex){ await supabase.from("pm_calendar_events").update({ event_date:val }).eq("id",ex.id); }
-    else  { await supabase.from("pm_calendar_events").insert({ property_id:id, event_date:val, kind:'material', title:title, notes:_winEventNotes(_winNotes(id)) }); }
+    const _r = ex
+      ? await supabase.from("pm_calendar_events").update({ event_date:val }).eq("id",ex.id).select("id")
+      : await supabase.from("pm_calendar_events").insert({ property_id:id, event_date:val, kind:'material', title:title, notes:_winEventNotes(_winNotes(id)) }).select("id");
+    _mirrorWarn(title+' on the window tracker','the construction calendar',_r);
     if(typeof loadCalendarEventsFromSupabase==='function') await loadCalendarEventsFromSupabase();
-  }catch(e){}
+  }catch(e){ _mirrorWarn(title+' on the window tracker','the construction calendar',null,e); }
 }
 // ---- Closed properties fold into month folders --------------------------------
 // Bruce, 29 Aug: once a property closes it has to drop off the main tracker screen
@@ -27987,11 +28009,15 @@ async function _trkWinNotes(id, val){
     const n=_winEventNotes(String(val||'').trim());
     const evs=(typeof _calEventsCache!=='undefined'?_calEventsCache:[])
       .filter(function(e){ return e && e.property_id===id && WIN_EVENT_TITLES.indexOf(e.title||'')>=0; });
+    let _missed=0;
     for(const e of evs){
-      await supabase.from("pm_calendar_events").update({ notes:n }).eq("id",e.id);
+      const _r=await supabase.from("pm_calendar_events").update({ notes:n }).eq("id",e.id).select("id");
+      // One warning for the lot, not one per job - a house can have four window jobs on it.
+      if(_r && (_r.error || (Array.isArray(_r.data)&&!_r.data.length))) _missed++;
     }
+    if(_missed) _mirrorWarn('The window note',(_missed===evs.length?'the construction calendar':(_missed+' of the '+evs.length+' window jobs on the calendar')),{error:{message:'the write did not land'}});
     if(evs.length && typeof loadCalendarEventsFromSupabase==='function') await loadCalendarEventsFromSupabase();
-  }catch(e){}
+  }catch(e){ _mirrorWarn('The window note','the construction calendar',null,e); }
 }
 const WIN_CONFIRM_GRACE_H = 48;
 function _winInstallDue(c){
@@ -28470,11 +28496,15 @@ async function _permitCheckedSet(id, val){
   await _trkSet("permits",id,"checked",val,false);
   if(val && r && r.chk_task){
     try{
-      await supabase.from("pm_tasks").update({status:"done", completed_at:new Date().toISOString()}).eq("id",r.chk_task);
-      const d=window._trkData||{}; if(d.permits&&d.permits[id]) delete d.permits[id].chk_task;
-      window._trkData=d; await _trkSave();
+      const _r=await supabase.from("pm_tasks").update({status:"done", completed_at:new Date().toISOString()}).eq("id",r.chk_task).select("id");
+      // Only forget the task once it is really closed. Forgetting a task this failed to
+      // close would leave it open on somebody's calendar with nothing left pointing at it.
+      if(!_mirrorWarn('The portal date','the chase task on the calendar',_r)){
+        const d=window._trkData||{}; if(d.permits&&d.permits[id]) delete d.permits[id].chk_task;
+        window._trkData=d; await _trkSave();
+      }
       if(typeof loadTasks==="function") await loadTasks();
-    }catch(e){}
+    }catch(e){ _mirrorWarn('The portal date','the chase task on the calendar',null,e); }
   }
   _permitRerender();
 }
@@ -29296,9 +29326,13 @@ async function _permitInspSetupTask(id){
 async function _permitInspSetupClose(id){
   const d=window._trkData||{}; d.permits=d.permits||{};
   const r=d.permits[id]; if(!r || !r.insp_task) return false;
+  let _closed=true;
   try{
-    await supabase.from("pm_tasks").update({status:"done", completed_at:new Date().toISOString()}).eq("id",r.insp_task);
-  }catch(e){}
+    const _r=await supabase.from("pm_tasks").update({status:"done", completed_at:new Date().toISOString()}).eq("id",r.insp_task).select("id");
+    _closed=!_mirrorWarn('The inspection','the task asking for it',_r);
+  }catch(e){ _closed=!_mirrorWarn('The inspection','the task asking for it',null,e); }
+  // Same rule as above: keep pointing at the task until it is genuinely closed.
+  if(!_closed) return false;
   const rec=Object.assign({},r); delete rec.insp_task;
   d.permits[id]=rec; window._trkData=d;
   await _trkSave();
@@ -31926,6 +31960,35 @@ async function setContractorField(id, field, val){
 //
 // So empty is not a verdict here, it is a question - and _verified() answers it by
 // reading the row back and comparing. Guessing is what caused this; it is not the fix.
+// ---- when the SECOND write is the one that fails -------------------------------
+// A good many places here save twice. The person does one thing - ticks the permit as
+// checked, types a window delivery date, hands a side task to somebody - and the site
+// saves it to the tracker, then copies it somewhere else so two screens agree: the task
+// on the calendar gets closed, the date appears on the construction calendar, the task
+// gets the new name on it.
+//
+// That second write used to sit inside a bare try/catch with nothing in it. If it failed
+// - connection dropped, the row had been deleted, the database refused it - the screen
+// still said the tick had gone through, because the FIRST save genuinely had. The two
+// screens then quietly disagreed, and nobody found out until somebody noticed the
+// calendar said something different from the tracker. Which is the same complaint Bruce
+// has made about ticks coming back: the screen says one thing and the record says another.
+//
+// So: never undo the first save - it landed and it is right. Say plainly what did not
+// carry across, so it can be put in by hand instead of being discovered three weeks later.
+// `res` is what the write returned, `e` is anything that was thrown instead.
+function _mirrorWarn(did, to, res, e){
+  let bad='';
+  if(e) bad=(e&&e.message)||String(e);
+  else if(res && res.error) bad=res.error.message||'the database refused it';
+  else if(!res) bad='it did not come back at all';
+  else if(Array.isArray(res.data) && res.data.length===0) bad='that record is not there any more';
+  if(!bad) return false;
+  const msg=did+' was saved, but '+to+' was not — '+bad+'. Put that one in by hand.';
+  if(typeof _toast==='function') _toast(msg,'bad'); else alert(msg);
+  try{ if(typeof _logAudit==='function') _logAudit('flagged','sync',did,'Did not carry across to '+to+': '+bad); }catch(_){}
+  return true;
+}
 function _wrote(res){
   if(!res) return 'The save did not come back at all. Check your connection and try again.';
   if(res.error) return res.error.message || 'The save was refused.';
@@ -39741,4 +39804,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-12-05c job-role-pdfs-match-the-monday-summary -->
+<!-- build: 2026-12-05d a-save-that-only-half-landed-says-so -->
