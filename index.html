@@ -11250,9 +11250,25 @@ async function _miAdd(kind, pid, elId, whoSelId){
     delete d[kind][id];
   }
 }
+// Bruce, 5 Dec: "same thing with lagtime items, I keep marking those completed too" -
+// they come back the next meeting.
+//
+// Here is how that happens, and it is nothing to do with next week. The tick is written
+// into this browser's copy FIRST and saved afterwards. If the save does not land - the
+// record could not be re-read on a flaky connection, or the database refused it - the
+// item was still ticked off in memory. There is an alert, but it is a browser alert in
+// the middle of a meeting and it gets clicked away. From that moment this browser shows
+// the item as dealt with, every redraw drops it off the list, and the room moves on
+// believing it is done. The record never got it. On Monday it is back, and it looks for
+// all the world like the tick "came back undone".
+//
+// So a save that did not land now puts the tick back the way it was and redraws, which
+// means the item visibly stays on the list. An item still sitting there is a far better
+// signal than a dialog nobody read.
 async function _miClose(kind, id){
   if(_blockIfReadOnly()) return;
   const d=window._miData||{}; const rec=(d[kind]||{})[id]; if(!rec) return;
+  const was={ closed:rec.closed, answered:rec.answered, answer:rec.answer };
   const stamp=_ymd(new Date());
   if(kind==='lag'){ rec.closed=rec.closed?null:stamp; }
   else{
@@ -11266,6 +11282,11 @@ async function _miClose(kind, id){
   window._miData=d; _miTouch(kind, id);
   if(await _miSave()){
     _logAudit(((kind==='lag')?(rec.closed?"completed":"reopened"):(rec.answered?"completed":"reopened")), kind==='lag'?"lag item":"question", (rec.text||'').slice(0,80), rec.answer?("Answer: "+rec.answer):"");
+    openWeeklyMeeting('team');
+  } else {
+    rec.closed=was.closed; rec.answered=was.answered; rec.answer=was.answer;
+    window._miData=d;
+    if(typeof _toast==='function') _toast('That tick was not saved — it is still on the list.','bad');
     openWeeklyMeeting('team');
   }
 }
@@ -11302,7 +11323,11 @@ async function _miDelete(kind, id){
 async function _miNote(kind, id, val){
   if(_blockIfReadOnly()) return;
   const d=window._miData||{}; const rec=(d[kind]||{})[id]; if(!rec) return;
-  rec.note=val; window._miData=d; _miTouch(kind, id); await _miSave();
+  const was=rec.note;
+  rec.note=val; window._miData=d; _miTouch(kind, id);
+  // Same trap as the tick above: a note that did not save would sit on screen looking
+  // written down until the page was reloaded, and then be gone.
+  if(!await _miSave()){ rec.note=was; window._miData=d; }
 }
 // "What are we waiting on" hangs off the scheduled item itself, so it is still
 // there next Monday without anybody retyping it.
@@ -12291,7 +12316,27 @@ async function _wmCarryAdd(wk,pid,inputId){
     openWeeklyMeeting('team', window.__wmLastWeek||undefined);
   }
 }
+// ===================== "STILL TO DEAL WITH" — RETIRED 5 DEC =====================
+// Bruce, 5 Dec: "every time I mark it completed in one meeting, it comes back the next
+// meeting. Can we please fix that or just remove that still to deal with open section
+// and clean things up since we kind of already have it up there in the last week and
+// for this week?"
+//
+// He is right twice over. He asked for the same thing on 6 Nov about the section this
+// one grew out of, and the duplication is real: work that was booked and did not happen
+// is on LAST WEEK, where it gets ticked off, moved or cancelled, and what is booked is
+// under THIS WEEK & NEXT WEEK. This box was a third list of the same work, kept by hand,
+// with its own separate tick that meant something subtly different - and a line ticked
+// here did not mark anything off anywhere else, so the same job could be done in one
+// list and still open in another.
+//
+// It is switched off rather than deleted. Every line anybody ever wrote is still in the
+// record under __carry, untouched, and _wmCarryTick / _wmCarryAdd still work - so this
+// is one line to undo if the room misses it. The prefill no longer builds new lines
+// either, so nothing is accumulating behind the scenes while it is off.
+const WM_CARRY_ON = false;
 function _wmCarryBlock(wk, c, roNow){
+  if(!WM_CARRY_ON) return '';
   const list=_wmCarryFor(wk,c.id);
   const open=list.filter(function(x){ return !x.done; });
   const id='cy-'+_wmReschedId(c.id);
@@ -14517,7 +14562,9 @@ async function _wmPrefillWeek(wk){
     });
   });
   // Never write over a list this week has already started working through.
-  if(Object.keys(carry).length && !Object.keys(curCarry).length) patch['__carry']=carry;
+  // Retired 5 Dec with the "Still to deal with" box - see WM_CARRY_ON. Nothing new is
+  // built while it is off, so the record stops growing a list nobody can see.
+  if(WM_CARRY_ON && Object.keys(carry).length && !Object.keys(curCarry).length) patch['__carry']=carry;
   else if(Object.keys(curCarry).length){
     // This week's list was built before the fix above, so it may be holding items that
     // were ticked off last week and came back anyway. Take those back out - once, in
@@ -17268,7 +17315,7 @@ function _wmTdTopics(wk, c, roNow, ta2, kn){
     + listOf(fwdR.from,fwdR.to)
     + _wmCarryBlock(wk, c, roNow)
     + _sub('Anything about what is coming up')
-    + ta2(c.id+'::nextc','One thought per line &mdash; each line carries into next Monday as its own tickable item&hellip;',44)
+    + ta2(c.id+'::nextc','One thought per line &mdash; what is coming up on this one&hellip;',44)
     + _schBlock(wk, c, roNow, ta2, (((window._wmData||{})[wk]||{})['team'])||{})
     + bar(roNow?'':`<button onclick="_wmAddTask('${c.id}')" style="padding:6px 12px;background:#fff;border:0.5px solid #cdd7e6;border-radius:7px;font-size:12.5px;color:#185FA5;cursor:pointer;font-weight:600">&#65291; Add task</button><button onclick="_wmAddEvent('${c.id}')" style="padding:6px 12px;background:#fff;border:0.5px solid #cdd7e6;border-radius:7px;font-size:12.5px;color:#4A7318;cursor:pointer;font-weight:600">&#65291; Add calendar event</button>`);
 
@@ -18180,7 +18227,7 @@ function openWeeklyMeeting(kind, week){
             + fwdRows
             + _wmCarryBlock(wk, c, roNow)
             + _sub('Anything about what is coming up')
-            + ta2(c.id+'::nextc','One thought per line &mdash; each line carries into next Monday as its own tickable item&hellip;',44)
+            + ta2(c.id+'::nextc','One thought per line &mdash; what is coming up on this one&hellip;',44)
             + _schBlock(wk, c, roNow, ta2, notes)
             + _bar(roNow?'':`<button onclick="_wmAddTask('${c.id}')" style="padding:6px 12px;background:#fff;border:0.5px solid #cdd7e6;border-radius:7px;font-size:12.5px;color:#185FA5;cursor:pointer;font-weight:600">&#65291; Add task</button><button onclick="_wmAddEvent('${c.id}')" style="padding:6px 12px;background:#fff;border:0.5px solid #cdd7e6;border-radius:7px;font-size:12.5px;color:#4A7318;cursor:pointer;font-weight:600">&#65291; Add calendar event</button>`);
 
@@ -38530,7 +38577,10 @@ function _prioRecapFor(wk, c, person){
   // that matters on a house we have not bought yet - and this only ever read the
   // construction ones, so a takedown printed with nothing under it.
   push('Vacancy, access and utilities', n('access'));
-  const carry=(typeof _wmCarryFor==='function'?_wmCarryFor(wk,c.id):[]).filter(function(x){ return !x.done; });
+  // Retired with the box it came from (WM_CARRY_ON). The printed sheet has to say the
+  // same thing the screen says, or the meeting and the PDF disagree about the work.
+  const carry=(typeof WM_CARRY_ON!=='undefined' && WM_CARRY_ON && typeof _wmCarryFor==='function')
+    ? _wmCarryFor(wk,c.id).filter(function(x){ return !x.done; }) : [];
   const m=(typeof _wmCalc==='function')?_wmCalc(c):null;
   // What the room asked THIS person to get on the calendar for THIS house. Kept apart
   // from the rest of the recap, because the recap is to read and this is to do.
@@ -39618,4 +39668,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-11-30a see-what-was-figured-out-and-put-one-back -->
+<!-- build: 2026-12-05a ticks-that-did-not-save-stay-on-the-list -->
