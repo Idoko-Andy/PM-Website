@@ -5347,6 +5347,13 @@ async function _sqSetWho(pid, id, val){
 // Which "handled" folders are open, per house and per stage. A view preference, so it
 // lives in the page for this visit only — it is nobody else's business and does not
 // belong in the database.
+// Whether the "handled" folder on a property card's step list is open. Per house, held in
+// the page only - a folder you opened to check something should not still be open tomorrow.
+function _spFoldOpen(pid){ return !!(window.__spFold||{})[String(pid)]; }
+function _spFoldSet(pid, on){
+  window.__spFold=window.__spFold||{};
+  if(on) window.__spFold[String(pid)]=true; else delete window.__spFold[String(pid)];
+}
 function _sqFoldKey(pid, ph){ return String(pid)+'::'+String(ph); }
 function _sqFoldOpen(pid, ph){ return !!(window.__sqFold||{})[_sqFoldKey(pid,ph)]; }
 function _sqFoldSet(pid, ph, on){
@@ -7511,7 +7518,30 @@ function openPropDetail(id) {
       </select>
     </div>`;
   const _savedSub = (name)=> (c.subPhases||[]).find(sp=>sp.name===name) || {};
-  const subPhaseRows = _cardSubPhaseNames(c).map((name,i) => {
+  // Bruce, 23 Nov: "the ones I've got marked completed, I would like for them to go into a
+  // folder, and I no longer see them anymore. That way I only got to see open subtasks.
+  // That should be kind of the same rule of thumb for everything."
+  //
+  // The side tasks and the task list on this card already work that way. This list did not,
+  // and it is the longest one on the screen: a house in Finishes carries twenty-odd steps,
+  // nearly all of them ticked, and the two or three that still need a date are buried.
+  //
+  // What counts as handled, and the distinction matters:
+  //   - a step recorded by the Permit Tracker - it is history, nobody ticks it
+  //   - a step ticked that needed no approval
+  //   - a step ticked AND approved
+  // A step that is ticked but still WAITING on approval stays on the list. It is not
+  // finished: it is the thing holding the house back from the next phase, so hiding it
+  // would hide the hold-up.
+  //
+  // Nothing moves and nothing is lost. Each row keeps its own index, so the date boxes
+  // still save exactly as before, open or folded.
+  const _spDone = (name, sp) => {
+    if(_isRecordOnlySub(name)) return true;
+    if(!sp.completed) return false;
+    return subphaseNeedsApproval(name) ? !!sp.approved : true;
+  };
+  const _spRowHtml = (name,i) => {
     if(!_spApplies(name,c)) return ''; // hide steps that don't apply to this property (keeps save indices aligned)
     const sp=_savedSub(name);
     const board = SUB_PHASE_BOARD[name] || (PERMIT_SUB_RE.test(name)?'Permit Tracker':(INSPECTION_SUB_RE.test(name)?'Permit Tracker · inspection':'This property only'));
@@ -7560,7 +7590,25 @@ function openPropDetail(id) {
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px">${chk}${appr}</div>
     </div>`;
+  };
+  const _spAllNames = _cardSubPhaseNames(c);
+  const _spOpenHtml = _spAllNames.map(function(n,i){
+    return (_spApplies(n,c) && !_spDone(n,_savedSub(n))) ? _spRowHtml(n,i) : '';
   }).join('');
+  const _spDoneList = _spAllNames.map(function(n,i){ return {n:n,i:i}; })
+    .filter(function(x){ return _spApplies(x.n,c) && _spDone(x.n,_savedSub(x.n)); });
+  const _spDoneHtml = _spDoneList.map(function(x){ return _spRowHtml(x.n,x.i); }).join('');
+  const subPhaseRows = _spOpenHtml
+    + (!_spOpenHtml && _spDoneList.length
+        ? '<div style="padding:9px 0;font-size:12.5px;color:#0F7B54">Every step on this house is handled.</div>'
+        : '')
+    + (_spDoneList.length
+        ? ('<details '+(_spFoldOpen(c.id)?'open':'')+' ontoggle="_spFoldSet(\''+c.id+'\',this.open)" style="margin-top:2px">'
+            +'<summary style="cursor:pointer;font-size:11.5px;color:#9aa3b2;padding:7px 0;list-style:revert">&#10003; '
+            +_spDoneList.length+' handled</summary>'
+            +'<div style="opacity:.7">'+_spDoneHtml+'</div>'
+          +'</details>')
+        : '');
 
   // ---- "Everything on this house" ---------------------------------------------------
 // The property card could WRITE a task or a calendar event but never SHOWED you the ones
@@ -39668,4 +39716,4 @@ _renderGoogleButton();
 </body>
 </html>
 
-<!-- build: 2026-12-05a ticks-that-did-not-save-stay-on-the-list -->
+<!-- build: 2026-12-05b handled-steps-fold-away-on-the-property-card -->
